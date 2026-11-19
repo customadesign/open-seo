@@ -160,6 +160,11 @@ export const runGeoGridSchema = z.object({
   configId: z.string().uuid(),
 });
 
+export const updateGeoGridScheduleSchema = runGeoGridSchema.extend({
+  scheduleInterval: z.enum(["manual", "weekly", "monthly"]),
+  maxEstimatedScheduledCheckCredits: z.number().int().nonnegative().optional(),
+});
+
 const citationEvidenceKindSchema = z.enum(["found", "not_found", "blocked"]);
 
 const citationEvidenceSchema = z
@@ -363,7 +368,10 @@ export const citationAuditsResultSchema = z.object({
 });
 
 const citationProviderCoverageSchema = z.object({
-  provider: z.literal("dataforseo_business_listings"),
+  provider: z.enum([
+    "dataforseo_business_listings",
+    "dataforseo_my_business_info",
+  ]),
   checkedDirectoryKeys: z.tuple([z.literal("google_business")]),
   multiDirectoryCoverage: z.literal(false),
   limitation: z.string(),

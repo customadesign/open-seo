@@ -3,6 +3,7 @@ import { GeoGridService, planGeoGrid } from "./GeoGridService";
 
 const repositoryMocks = vi.hoisted(() => ({
   getGeoGridConfig: vi.fn(),
+  deleteGeoGridConfig: vi.fn(),
   getActiveGeoGridRun: vi.fn(),
   failStaleGeoGridRun: vi.fn(),
   getProfileById: vi.fn(),
@@ -324,4 +325,25 @@ describe("geo-grid paid-cell retry", () => {
     expect(localSearchMock).toHaveBeenCalledTimes(1);
     expect(repositoryMocks.insertGeoGridCellClaimed).toHaveBeenCalledTimes(1);
   });
+});
+
+it("uses a wider Maps view for every new grid cell", async () => {
+  const { plan } = setupRetryFixture();
+  await runGrid({ skipFailedRunResume: true });
+  expect(localSearchMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      locationCoordinate: `${plan[0].latitude},${plan[0].longitude},13z`,
+    }),
+  );
+});
+
+it("rejects deleting a tracker outside the project", async () => {
+  repositoryMocks.deleteGeoGridConfig.mockResolvedValue(null);
+  await expect(
+    GeoGridService.deleteConfig(configId, projectId),
+  ).rejects.toThrow("not found");
+  expect(repositoryMocks.deleteGeoGridConfig).toHaveBeenCalledWith(
+    configId,
+    projectId,
+  );
 });

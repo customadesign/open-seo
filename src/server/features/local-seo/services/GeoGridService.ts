@@ -3,11 +3,18 @@ import type { z } from "zod";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import { LocalSeoRepository } from "@/server/features/local-seo/repositories/LocalSeoRepository";
 import { createDataforseoClient } from "@/server/lib/dataforseo";
-import { AppError } from "@/server/lib/errors";
-import { isHostedServerAuthMode } from "@/server/lib/runtime-env";
-import { estimateScheduledGeoGridCost } from "@/shared/local-seo";
+import { AppError, localSeoValidationMessages } from "@/server/lib/errors";
+import {
+  getOptionalEnvValue,
+  isHostedServerAuthMode,
+} from "@/server/lib/runtime-env";
+import {
+  estimateScheduledGeoGridCost,
+  GEO_GRID_STALE_RUN_MS,
+} from "@/shared/local-seo";
 import type {
   createGeoGridConfigSchema,
+  updateGeoGridScheduleSchema,
   GeoGridMatchedBy,
 } from "@/types/schemas/local-seo";
 import { geoGridAggregateResultSchema } from "@/types/schemas/local-seo";
@@ -16,7 +23,7 @@ type CreateGeoGridConfigInput = z.infer<typeof createGeoGridConfigSchema>;
 type GeoGridScheduleInterval = GeoGridConfig["scheduleInterval"];
 
 const EARTH_RADIUS_METERS = 6_371_008.8;
-const GEO_GRID_STALE_RUN_MS = 30 * 60 * 1_000;
+
 const GEO_GRID_RETRY_WINDOW_MS = 60 * 60 * 1_000;
 const GEO_GRID_COORDINATE_TOLERANCE = 1e-4;
 
@@ -355,19 +362,15 @@ export function matchLocalBusinessResult(
   };
 }
 
-async function createConfig(input: CreateGeoGridConfigInput) {
-  const profile = await LocalSeoRepository.getProfileById(
-    input.profileId,
-    input.projectId,
-  );
-  if (!profile) {
-    throw new AppError("NOT_FOUND", "Local business profile not found");
-  }
-  const { maxEstimatedScheduledCheckCredits, ...config } = input;
-  if (config.scheduleInterval !== "manual") {
+async function approveSchedule(
+  gridSize: number,
+  scheduleInterval: CreateGeoGridConfigInput["scheduleInterval"],
+  maxEstimatedScheduledCheckCredits?: number,
+) {
+  if (scheduleInterval !== "manual") {
     const estimate = estimateScheduledGeoGridCost(
-      config.gridSize,
-      config.scheduleInterval,
+      gridSize,
+      scheduleInterval,
       await isHostedServerAuthMode(),
     );
     if (
@@ -380,6 +383,47 @@ async function createConfig(input: CreateGeoGridConfigInput) {
       );
     }
   }
+}
+
+async function updateSchedule(
+  input: z.infer<typeof updateGeoGridScheduleSchema>,
+) {
+  const config = await LocalSeoRepository.getGeoGridConfig(
+    input.configId,
+    input.projectId,
+  );
+  if (!config) throw new AppError("NOT_FOUND", "Geo-grid tracker not found");
+  await approveSchedule(
+    config.gridSize,
+    input.scheduleInterval,
+    input.maxEstimatedScheduledCheckCredits,
+  );
+  const updated = await LocalSeoRepository.updateSchedule(
+    config.id,
+    input.projectId,
+    input.scheduleInterval,
+    input.scheduleInterval === "manual"
+      ? null
+      : computeNextGeoGridRun(input.scheduleInterval, new Date()),
+  );
+  if (!updated) throw new AppError("NOT_FOUND", "Geo-grid tracker not found");
+  return updated;
+}
+
+async function createConfig(input: CreateGeoGridConfigInput) {
+  const profile = await LocalSeoRepository.getProfileById(
+    input.profileId,
+    input.projectId,
+  );
+  if (!profile) {
+    throw new AppError("NOT_FOUND", "Local business profile not found");
+  }
+  const { maxEstimatedScheduledCheckCredits, ...config } = input;
+  await approveSchedule(
+    config.gridSize,
+    config.scheduleInterval,
+    maxEstimatedScheduledCheckCredits,
+  );
   return LocalSeoRepository.createGeoGridConfig({
     id: crypto.randomUUID(),
     ...config,
@@ -639,8 +683,15 @@ async function runGrid(input: {
     }
   }
 
-  const client = createDataforseoClient(input.billingCustomer);
   try {
+    const setting =
+      (await getOptionalEnvValue("GEO_GRID_MAPS_ZOOM"))?.trim() || "13";
+    const zoom = /^\d{1,2}z?$/i.test(setting)
+      ? Number(setting.replace(/z$/i, ""))
+      : NaN;
+    if (!Number.isInteger(zoom) || zoom < 3 || zoom > 21)
+      throw new AppError("VALIDATION_ERROR", localSeoValidationMessages.zoom);
+    const client = createDataforseoClient(input.billingCustomer);
     // Sequential calls keep request/billing attribution simple and respect the
     // provider's live SERP burst limits; every new call uses the metered client.
     // Persist each paid result immediately. A short retry resumes one failed
@@ -670,7 +721,7 @@ async function runGrid(input: {
       });
       const results = await client.serp.local({
         keyword: config.keyword,
-        locationCoordinate: `${cell.latitude},${cell.longitude},15z`,
+        locationCoordinate: `${cell.latitude},${cell.longitude},${zoom}z`,
         languageCode: config.languageCode,
         searchType: "maps",
         device: config.device,
@@ -782,7 +833,18 @@ async function getHistory(input: {
   };
 }
 
+async function deleteConfig(configId: string, projectId: string) {
+  const removed = await LocalSeoRepository.deleteGeoGridConfig(
+    configId,
+    projectId,
+  );
+  if (!removed) throw new AppError("NOT_FOUND", "Geo-grid tracker not found");
+  return removed;
+}
+
 export const GeoGridService = {
+  deleteConfig,
+  updateSchedule,
   createConfig,
   runGrid,
   getHistory,

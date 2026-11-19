@@ -1,15 +1,32 @@
+import {
+  normalizeAddress,
+  normalizeBusinessName,
+  normalizePhone,
+  normalizeWebsite,
+} from "./citationNormalization";
+export {
+  normalizeAddress,
+  normalizeBusinessName,
+  normalizePhone,
+  normalizeWebsite,
+} from "./citationNormalization";
 import type { z } from "zod";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import { LocalSeoRepository } from "@/server/features/local-seo/repositories/LocalSeoRepository";
-import { findLocalBusinessResult } from "@/server/features/local-seo/services/GeoGridService";
+import { buildGoogleBusinessEvidence } from "./googleBusinessEvidence";
+export { buildGoogleBusinessEvidence } from "./googleBusinessEvidence";
 import { createDataforseoClient } from "@/server/lib/dataforseo";
-import { AppError } from "@/server/lib/errors";
+import { googleBusinessIdentifier } from "@/shared/local-seo";
+import { AppError, localSeoValidationMessages } from "@/server/lib/errors";
 import type {
   LocalBusinessProfile,
   recordCitationAuditSchema,
   runCitationAuditSchema,
 } from "@/types/schemas/local-seo";
-import { citationClassificationResultSchema } from "@/types/schemas/local-seo";
+import {
+  citationClassificationResultSchema,
+  saveLocalBusinessProfileSchema,
+} from "@/types/schemas/local-seo";
 
 type CitationEvidence = z.infer<
   typeof recordCitationAuditSchema
@@ -23,125 +40,6 @@ const CITATION_PROVIDER_COVERAGE = {
   limitation:
     "This provider run checks Google Business evidence only. Other directories require manual or agent-supplied evidence and are not classified by this run.",
 } as const;
-
-const UNIT_MARKERS = new Set([
-  "apt",
-  "apartment",
-  "bldg",
-  "building",
-  "floor",
-  "fl",
-  "room",
-  "rm",
-  "ste",
-  "suite",
-  "unit",
-]);
-
-const STREET_SUFFIXES: Record<string, string> = {
-  avenue: "ave",
-  boulevard: "blvd",
-  circle: "cir",
-  court: "ct",
-  drive: "dr",
-  expressway: "expy",
-  highway: "hwy",
-  lane: "ln",
-  parkway: "pkwy",
-  place: "pl",
-  road: "rd",
-  square: "sq",
-  street: "st",
-  terrace: "ter",
-  trail: "trl",
-};
-
-const DIRECTIONS: Record<string, string> = {
-  east: "e",
-  north: "n",
-  northeast: "ne",
-  northwest: "nw",
-  south: "s",
-  southeast: "se",
-  southwest: "sw",
-  west: "w",
-};
-
-function fold(value: string) {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-}
-
-function alphanumericTokens(value: string) {
-  return fold(value)
-    .replace(/&/g, " and ")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
-export function normalizeBusinessName(value: string) {
-  const ignored = new Set([
-    "co",
-    "company",
-    "corp",
-    "corporation",
-    "inc",
-    "incorporated",
-    "limited",
-    "llc",
-    "ltd",
-  ]);
-  return alphanumericTokens(value)
-    .filter((token) => !ignored.has(token))
-    .join(" ");
-}
-
-export function normalizeAddress(value: string) {
-  const tokens = alphanumericTokens(
-    fold(value)
-      .replace(/\bunited states(?: of america)?\b/g, " us ")
-      .replace(/\busa\b/g, " us ")
-      .replace(/#\s*[a-z0-9-]+/g, " "),
-  );
-  const normalized: string[] = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (!token) continue;
-    if (UNIT_MARKERS.has(token)) {
-      // Unit labels and the immediately following identifier are omitted;
-      // directories routinely reorder or omit suite data.
-      index += 1;
-      continue;
-    }
-    normalized.push(STREET_SUFFIXES[token] ?? DIRECTIONS[token] ?? token);
-  }
-  return normalized.join(" ");
-}
-
-export function normalizePhone(value: string) {
-  const digits = value.replace(/\D/g, "");
-  if (digits.length === 11 && digits.startsWith("1")) return digits.slice(1);
-  return digits;
-}
-
-export function normalizeWebsite(value: string) {
-  try {
-    const candidate = /^https?:\/\//i.test(value) ? value : `https://${value}`;
-    const url = new URL(candidate);
-    const host = url.hostname.toLowerCase().replace(/^www\./, "");
-    const path = url.pathname.replace(/\/+$/, "");
-    return `${host}${path === "/" ? "" : path}`;
-  } catch {
-    return fold(value)
-      .replace(/^https?:\/\//, "")
-      .replace(/^www\./, "")
-      .replace(/\/+$/, "");
-  }
-}
 
 function knownComparison(
   observed: string | null | undefined,
@@ -205,7 +103,7 @@ export function classifyCitationEvidence(
     addressMatches: knownComparison(
       evidence.observedAddress,
       expectedAddress(profile),
-      normalizeAddress,
+      (value) => normalizeAddress(value, profile.countryCode),
     ),
     phoneMatches: knownComparison(
       evidence.observedPhone,
@@ -230,45 +128,6 @@ export function classifyCitationEvidence(
         : "confirmed_match",
     ...comparisons,
   });
-}
-
-function stringField(row: Record<string, unknown>, key: string) {
-  const value = row[key];
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-}
-
-export function buildGoogleBusinessEvidence(
-  profile: LocalBusinessProfile,
-  results: Record<string, unknown>[],
-): CitationEvidence {
-  const match = findLocalBusinessResult(profile, results);
-  if (!match) {
-    return {
-      directoryKey: "google_business",
-      evidenceKind: "not_found",
-      sourceUrl: null,
-      evidenceNote:
-        "DataForSEO returned no supported identifier match in the nearby Google Business listing results. Other directories were not checked.",
-      errorCode: null,
-    };
-  }
-
-  const row = match.result;
-  const domain = stringField(row, "domain");
-  return {
-    directoryKey: "google_business",
-    evidenceKind: "found",
-    // `check_url` is DataForSEO's direct search-engine verification URL;
-    // the listing `url` is normally the business website, not evidence origin.
-    sourceUrl: stringField(row, "check_url"),
-    observedName: stringField(row, "title"),
-    observedAddress: stringField(row, "address"),
-    observedPhone: stringField(row, "phone"),
-    observedWebsiteUrl:
-      stringField(row, "url") ?? (domain ? `https://${domain}` : null),
-    evidenceNote: `Google Business result matched by ${match.matchedBy}. Other directories were not checked.`,
-    errorCode: null,
-  };
 }
 
 async function createAuditRun(projectId: string, profileId: string) {
@@ -365,25 +224,44 @@ async function runProviderAudit(
     throw new AppError("NOT_FOUND", "Local business profile not found");
   }
 
+  const searchProfile = saveLocalBusinessProfileSchema
+    .pick({ name: true, latitude: true, longitude: true })
+    .safeParse(profile);
+  if (!searchProfile.success) {
+    throw new AppError("VALIDATION_ERROR", localSeoValidationMessages.profile);
+  }
   const run = await createAuditRun(input.projectId, profile.id);
   try {
     const client = createDataforseoClient(input.billingCustomer);
-    // Business Listings Search is coordinate/radius scoped and exposes no
-    // location-code or language selector; the canonical profile coordinates
-    // are therefore the documented local-market input for this endpoint.
-    const results = await client.business.businessListings({
-      title: profile.name,
-      locationCoordinate: `${profile.latitude},${profile.longitude},${input.radiusKm}`,
-      limit: input.resultLimit,
-      creditFeature: "local_seo",
-    });
+    const identifier = googleBusinessIdentifier(profile);
+    const center = `${profile.latitude},${profile.longitude}`;
+    const results = identifier
+      ? await client.business.myBusinessInfo({
+          keyword: identifier,
+          locationCoordinate: `${center},${input.radiusKm * 1000}`,
+          creditFeature: "local_seo",
+        })
+      : await client.business.businessListings({
+          titleContains: normalizeBusinessName(profile.name) || profile.name,
+          locationCoordinate: `${center},${input.radiusKm}`,
+          limit: input.resultLimit,
+          creditFeature: "local_seo",
+        });
     const completed = await completeAuditRun({
       run,
       projectId: input.projectId,
       profile,
-      evidence: [buildGoogleBusinessEvidence(profile, results)],
+      evidence: [buildGoogleBusinessEvidence(profile, results, input.radiusKm)],
     });
-    return { ...completed, coverage: CITATION_PROVIDER_COVERAGE };
+    return {
+      ...completed,
+      coverage: {
+        ...CITATION_PROVIDER_COVERAGE,
+        provider: identifier
+          ? ("dataforseo_my_business_info" as const)
+          : CITATION_PROVIDER_COVERAGE.provider,
+      },
+    };
   } catch (error) {
     await failAuditRun(run.id, input.projectId, error);
     throw error;

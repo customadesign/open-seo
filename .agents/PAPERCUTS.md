@@ -10,6 +10,10 @@ data, or sensitive paths.
 
 ## Open
 
+- [ ] `2026-11-19T14:29:00Z` — `claude` — After dependency installation, Vite served two optimized React instances and SSR failed in `HeadContent` with a null hook dispatcher. Restarting the local dev server with `--force` rebuilt the dependency cache.
+
+- [ ] `2026-11-19T14:21:01Z` — `codex` — Vitest skips React tests named `.test.tsx`, even with an explicit file filter. Use `.test.ts` and `createElement` until the include pattern covers TSX.
+
 - [ ] `2026-08-18T23:30:00Z` — `grok` — `src/types/schemas/reports.ts` sits on the oxlint 400-line ceiling (skipping blanks/comments), so adding a few Zod fields then running Prettier can fail `eslint/max-lines` even when the semantic change is small. Split more section schemas out of that file, or raise/disable the limit for this generated-looking contract.
 - [ ] `2026-08-18T00:42:30Z` — `codex` — Running the repository's expected Graphify-first codebase lookup creates a large untracked `graphify-out/` tree when no cached graph exists, obscuring the actual feature diff. Add `graphify-out/` to `.gitignore` or document a required external output path for generated graph artifacts.
 - [ ] `2026-08-17T20:24:00Z` — `codex` — The full Vitest suite can time out otherwise-fast setup tests at the global 5-second limit under concurrent local load (`src/server/lib/dataforseo/client.test.ts` non-hosted billing and `src/server/mcp/oauth-provider.test.ts` provider construction both did so while 1,395 tests passed). Give integration-heavy setup tests an evidence-based per-test timeout or reduce suite worker contention so a busy development machine does not create false failures.

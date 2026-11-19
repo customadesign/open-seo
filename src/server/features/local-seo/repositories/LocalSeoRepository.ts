@@ -552,7 +552,41 @@ async function getCitationObservations(runId: string, projectId: string) {
     .orderBy(citationObservations.directoryKey, citationObservations.sourceUrl);
 }
 
+async function updateSchedule(
+  configId: string,
+  projectId: string,
+  scheduleInterval: "manual" | "weekly" | "monthly",
+  nextRunAt: string | null,
+) {
+  const [config] = await db
+    .update(geoGridConfigs)
+    .set({ scheduleInterval, nextRunAt, updatedAt: new Date().toISOString() })
+    .where(
+      and(
+        eq(geoGridConfigs.id, configId),
+        eq(geoGridConfigs.projectId, projectId),
+      ),
+    )
+    .returning();
+  return config;
+}
+
+async function deleteGeoGridConfig(configId: string, projectId: string) {
+  const [deleted] = await db
+    .delete(geoGridConfigs)
+    .where(
+      and(
+        eq(geoGridConfigs.id, configId),
+        eq(geoGridConfigs.projectId, projectId),
+      ),
+    )
+    .returning({ id: geoGridConfigs.id });
+  return deleted ?? null;
+}
+
 export const LocalSeoRepository = {
+  deleteGeoGridConfig,
+  updateSchedule,
   getProfilesForProject,
   getProfileById,
   getPrimaryProfile,

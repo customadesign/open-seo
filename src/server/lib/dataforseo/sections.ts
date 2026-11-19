@@ -8,6 +8,7 @@
 
 export {
   fetchBusinessListingsSearch,
+  fetchGoogleMyBusinessInfo,
   fetchQuestionsAnswers,
 } from "@/server/lib/dataforseo/business";
 

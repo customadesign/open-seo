@@ -26,11 +26,22 @@ export function asAppError(error: unknown): AppError | null {
 // same. Everything else stays stripped to its bare code.
 const CLIENT_DETAIL_ERROR_CODES = new Set<ErrorCode>(["AUTH_CONFIG_MISSING"]);
 
+export const localSeoValidationMessages = {
+  profile:
+    "Save a business name and valid coordinates in step 1 before checking Google Business.",
+  zoom: "GEO_GRID_MAPS_ZOOM must be an integer from 3 to 21",
+} as const;
+const publicValidationMessages = new Set<string>(
+  Object.values(localSeoValidationMessages),
+);
+
 export function toClientError(error: unknown): Error {
   const appError = asAppError(error);
   if (
     appError &&
-    CLIENT_DETAIL_ERROR_CODES.has(appError.code) &&
+    (CLIENT_DETAIL_ERROR_CODES.has(appError.code) ||
+      (appError.code === "VALIDATION_ERROR" &&
+        publicValidationMessages.has(appError.message))) &&
     appError.message !== appError.code
   ) {
     return new Error(`${appError.code}: ${appError.message}`);

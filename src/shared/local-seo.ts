@@ -50,3 +50,27 @@ export function estimateScheduledGeoGridCost(
     monthlyCostCredits: Math.ceil(perRun.costCredits * checksPerMonth),
   };
 }
+
+export const GEO_GRID_STALE_RUN_MS = 30 * 60 * 1000;
+export function googleBusinessIdentifier(profile: {
+  googlePlaceId: string | null;
+  googleCid: string | null;
+}) {
+  if (profile.googlePlaceId?.trim())
+    return `place_id:${profile.googlePlaceId.trim()}`;
+  if (profile.googleCid?.trim()) return `cid:${profile.googleCid.trim()}`;
+  return null;
+}
+
+export function estimateCitationAuditCost(
+  limit: number,
+  hosted: boolean,
+  identifier: string | null,
+) {
+  const rawUsd = identifier ? 0.0054 : 0.012 + limit * 0.00036;
+  const costUsd = hosted ? applyBillingMarkupUsd(rawUsd) : rawUsd;
+  return {
+    costUsd,
+    costCredits: Math.ceil(costUsd * AUTUMN_SEO_DATA_CREDITS_PER_USD),
+  };
+}

@@ -1,3 +1,4 @@
+import { getStandardErrorMessage } from "@/client/lib/error-messages";
 import { describe, expect, it } from "vitest";
 import { AppError, toClientError } from "@/server/lib/errors";
 
@@ -37,4 +38,20 @@ describe("toClientError", () => {
 
     expect(error.message).toBe("AUTH_CONFIG_MISSING");
   });
+});
+
+it.each([
+  "Save a business name and valid coordinates in step 1 before checking Google Business.",
+  "GEO_GRID_MAPS_ZOOM must be an integer from 3 to 21",
+])("shows approved validation guidance: %s", (message) => {
+  expect(
+    getStandardErrorMessage(
+      toClientError(new AppError("VALIDATION_ERROR", message)),
+    ),
+  ).toBe(message);
+});
+it("redacts all other validation details", () => {
+  expect(
+    toClientError(new AppError("VALIDATION_ERROR", "internal detail")).message,
+  ).toBe("VALIDATION_ERROR");
 });

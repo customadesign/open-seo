@@ -63,6 +63,11 @@ function meter<I, T>(
 export function createDataforseoClient(customer: BillingCustomerContext) {
   return {
     business: {
+      myBusinessInfo: meter(
+        customer,
+        (s) => s.fetchGoogleMyBusinessInfo,
+        "local_seo",
+      ),
       businessListings: meter(
         customer,
         (s) => s.fetchBusinessListingsSearch,

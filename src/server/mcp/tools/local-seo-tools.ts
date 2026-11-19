@@ -288,7 +288,7 @@ export const runCitationAuditTool = {
   config: {
     title: "Run Google Business citation audit",
     description:
-      "Runs one metered DataForSEO Business Listings search near the canonical profile, matches the Google Business result by place ID/CID/phone/domain/name, and stores its NAP evidence. Spends local SEO credits. It checks Google Business only, performs no directory writes, and does not imply coverage of other citation directories.",
+      "Checks the saved Google Place ID or CID with one metered My Business Info request, or searches nearby Business Listings by name when neither identifier is available, matches the Google Business result by place ID/CID/phone/domain/name, and stores its NAP evidence. Spends local SEO credits. It checks Google Business only, performs no directory writes, and does not imply coverage of other citation directories.",
     inputSchema: runCitationAuditInputSchema,
     outputSchema: {
       run: runCitationAuditResultSchema.shape.run,

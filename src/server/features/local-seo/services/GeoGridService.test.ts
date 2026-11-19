@@ -22,6 +22,7 @@ const repositoryMocks = vi.hoisted(() => ({
   updateGeoGridRun: vi.fn(),
   markGeoGridConfigRun: vi.fn(),
   createGeoGridConfig: vi.fn(),
+  updateSchedule: vi.fn(),
   isHostedServerAuthMode: vi.fn(),
 }));
 const localSearchMock = vi.hoisted(() => vi.fn());
@@ -39,6 +40,7 @@ vi.mock("@/server/lib/dataforseo", () => ({
   createDataforseoClient: () => ({ serp: { local: localSearchMock } }),
 }));
 vi.mock("@/server/lib/runtime-env", () => ({
+  getOptionalEnvValue: vi.fn(),
   isHostedServerAuthMode: repositoryMocks.isHostedServerAuthMode,
 }));
 
@@ -71,6 +73,41 @@ describe("geo-grid recurring cost approval", () => {
       }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect(repositoryMocks.createGeoGridConfig).not.toHaveBeenCalled();
+  });
+
+  it("checks the stored grid size before approving a new schedule", async () => {
+    repositoryMocks.getGeoGridConfig.mockResolvedValue({
+      id: "tracker",
+      gridSize: 5,
+    });
+    await expect(
+      GeoGridService.updateSchedule({
+        configId: "tracker",
+        projectId: input.projectId,
+        scheduleInterval: "weekly",
+        maxEstimatedScheduledCheckCredits: 74,
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(repositoryMocks.updateSchedule).not.toHaveBeenCalled();
+  });
+
+  it("clears the next scheduled run when switched back to manual", async () => {
+    repositoryMocks.getGeoGridConfig.mockResolvedValue({
+      id: "tracker",
+      gridSize: 5,
+    });
+    repositoryMocks.updateSchedule.mockResolvedValue({ id: "tracker" });
+    await GeoGridService.updateSchedule({
+      configId: "tracker",
+      projectId: input.projectId,
+      scheduleInterval: "manual",
+    });
+    expect(repositoryMocks.updateSchedule).toHaveBeenCalledWith(
+      "tracker",
+      input.projectId,
+      "manual",
+      null,
+    );
   });
 
   it("persists a recurring config after the current estimate is approved", async () => {

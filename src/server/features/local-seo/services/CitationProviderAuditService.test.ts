@@ -62,7 +62,11 @@ const runningRun = {
 describe("DataForSEO citation provider audit", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getPrimaryProfile.mockResolvedValue(profile);
+    mocks.getPrimaryProfile.mockResolvedValue({
+      ...profile,
+      googlePlaceId: null,
+      googleCid: null,
+    });
     mocks.createCitationAuditRun.mockResolvedValue(runningRun);
     mocks.updateCitationAuditRun.mockResolvedValue({
       ...runningRun,
@@ -79,11 +83,11 @@ describe("DataForSEO citation provider audit", () => {
     mocks.insertCitationObservations.mockResolvedValue(undefined);
   });
 
-  it("uses the metered business listing client and keeps partial evidence unverified", async () => {
+  it("uses the nearby title fallback without identifiers and flags a city-suffixed title", async () => {
     mocks.businessListings.mockResolvedValue([
       {
         place_id: "place-1",
-        title: "Example Electric",
+        title: "Example Electric Dallas",
         address: "123 Main St Dallas TX 75201 US",
         check_url: "https://google.example/check/example-electric",
       },
@@ -102,15 +106,15 @@ describe("DataForSEO citation provider audit", () => {
     });
 
     expect(mocks.businessListings).toHaveBeenCalledWith({
-      title: profile.name,
+      titleContains: "example electric",
       locationCoordinate: "32.7767,-96.797,5",
       limit: 20,
       creditFeature: "local_seo",
     });
     expect(result.observations[0]).toMatchObject({
       directoryKey: "google_business",
-      status: "found_unverified",
-      nameMatches: true,
+      status: "confirmed_mismatch",
+      nameMatches: false,
       addressMatches: true,
       phoneMatches: null,
       websiteMatches: null,

@@ -16,6 +16,7 @@ import {
   getLocalListingStatusSchema,
   runCitationAuditSchema,
   runGeoGridSchema,
+  updateGeoGridScheduleSchema,
   saveLocalBusinessProfileSchema,
   saveLocalListingConnectionSchema,
 } from "@/types/schemas/local-seo";
@@ -63,6 +64,20 @@ export const createGeoGridConfig = createServerFn({ method: "POST" })
   .validator(createGeoGridConfigSchema)
   .handler(async ({ data, context }) =>
     GeoGridService.createConfig({ ...data, projectId: context.projectId }),
+  );
+
+export const updateGeoGridSchedule = createServerFn({ method: "POST" })
+  .middleware(requireProjectUse)
+  .validator(updateGeoGridScheduleSchema)
+  .handler(({ data, context }) =>
+    GeoGridService.updateSchedule({ ...data, projectId: context.projectId }),
+  );
+
+export const deleteGeoGridConfig = createServerFn({ method: "POST" })
+  .middleware(requireProjectUse)
+  .validator(runGeoGridSchema)
+  .handler(({ data, context }) =>
+    GeoGridService.deleteConfig(data.configId, context.projectId),
   );
 
 export const getGeoGridHistory = createServerFn({ method: "POST" })

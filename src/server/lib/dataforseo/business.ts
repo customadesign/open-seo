@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   BusinessDataBusinessListingsSearchLiveRequestInfo,
   BusinessDataGoogleQuestionsAndAnswersLiveRequestInfo,
+  BusinessDataGoogleMyBusinessInfoLiveRequestInfo,
   type BusinessDataBusinessListingsSearchLiveItem,
 } from "dataforseo-client";
 import { businessDataApi } from "@/server/lib/dataforseo/core";
@@ -16,6 +17,7 @@ type BusinessListingItem = BusinessDataBusinessListingsSearchLiveItem;
 export async function fetchBusinessListingsSearch(input: {
   categories?: string[];
   title?: string;
+  titleContains?: string;
   locationCoordinate: string;
   orderBy?: string[];
   limit: number;
@@ -24,6 +26,9 @@ export async function fetchBusinessListingsSearch(input: {
     new BusinessDataBusinessListingsSearchLiveRequestInfo({
       categories: input.categories,
       title: input.title,
+      filters: input.titleContains
+        ? ["title", "ilike", `%${input.titleContains}%`]
+        : undefined,
       location_coordinate: input.locationCoordinate,
       order_by: input.orderBy,
       limit: input.limit,
@@ -37,6 +42,27 @@ export async function fetchBusinessListingsSearch(input: {
     data: task.result?.[0]?.items ?? [],
     billing: buildTaskBilling(task),
   };
+}
+
+export async function fetchGoogleMyBusinessInfo(input: {
+  keyword: string;
+  locationCoordinate: string;
+}): Promise<DataforseoApiResponse<Record<string, unknown>[]>> {
+  const response = await businessDataApi().googleMyBusinessInfoLive([
+    new BusinessDataGoogleMyBusinessInfoLiveRequestInfo({
+      keyword: input.keyword,
+      location_coordinate: input.locationCoordinate,
+      language_code: "en",
+    }),
+  ]);
+  const task = assertOk(response, { treatNoResultsAsEmpty: true });
+  const data = (task.result ?? []).flatMap((result) =>
+    (result.items ?? []).map((item) => ({
+      ...z.record(z.string(), z.unknown()).parse(item.toJSON()),
+      check_url: result.check_url,
+    })),
+  );
+  return { data, billing: buildTaskBilling(task) };
 }
 
 // Q&A results carry both answered (`items`) and unanswered
