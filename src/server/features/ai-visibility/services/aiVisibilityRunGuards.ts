@@ -115,6 +115,28 @@ export async function failAiVisibilityRunIfActive(
   });
 }
 
+// Startup errors cross a provider/runtime boundary. Keep the useful cause, but
+// never persist credentials, request URLs, stacks, or an arbitrary error object.
+function describeStartupError(error: unknown): string {
+  const message =
+    error instanceof Error || error instanceof DOMException
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "Unknown error";
+  return message
+    .replace(/https?:\/\/[^\s<>"']+/gi, "[redacted URL]")
+    .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/gi, "[redacted authorization]")
+    .replace(
+      /\b(password|secret|token|api[-_ ]?key|authorization)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
+      "$1=[redacted]",
+    )
+    .replace(/\b(?:sk[-_]|pit-|gh[pousr]_|AIza)[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/[A-Za-z0-9_+/=-]{32,}/g, "[redacted]")
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, 500);
+}
+
 export async function beginAiVisibilityRun(input: {
   configId: string;
   projectId: string;
@@ -148,7 +170,16 @@ export async function beginAiVisibilityRun(input: {
             runId,
             configId: input.configId,
             projectId: input.projectId,
-            billingCustomer: input.billingCustomer,
+            // TanStack middleware contexts have a null prototype, which
+            // workerd RPC cannot serialize. Send only plain billing fields.
+            billingCustomer: {
+              userId: input.billingCustomer.userId,
+              userEmail: input.billingCustomer.userEmail,
+              organizationId: input.billingCustomer.organizationId,
+              ...(input.billingCustomer.projectId !== undefined
+                ? { projectId: input.billingCustomer.projectId }
+                : {}),
+            },
             brandName: input.brandName,
             domain: input.domain,
             locationCode: input.locationCode,
@@ -159,12 +190,11 @@ export async function beginAiVisibilityRun(input: {
           },
         });
       } catch (error) {
+        const reason = `Failed to start AI visibility workflow: ${describeStartupError(error)}`;
+        console.error(`[ai-visibility] ${runId}: ${reason}`);
         // Release the partial-index slot, then best-effort terminate any
         // zombie instance.
-        await failAiVisibilityRunIfActive(
-          runId,
-          "Failed to start AI visibility workflow",
-        );
+        await failAiVisibilityRunIfActive(runId, reason);
         try {
           const instance = await env.AI_VISIBILITY_WORKFLOW.get(runId);
           await instance.terminate();
