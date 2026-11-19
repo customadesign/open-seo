@@ -117,24 +117,40 @@ export async function failAiVisibilityRunIfActive(
 
 // Startup errors cross a provider/runtime boundary. Keep the useful cause, but
 // never persist credentials, request URLs, stacks, or an arbitrary error object.
+// Must never throw: it runs before the slot is released in the catch path.
 function describeStartupError(error: unknown): string {
-  const message =
-    error instanceof Error || error instanceof DOMException
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "Unknown error";
-  return message
-    .replace(/https?:\/\/[^\s<>"']+/gi, "[redacted URL]")
-    .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/gi, "[redacted authorization]")
-    .replace(
-      /\b(password|secret|token|api[-_ ]?key|authorization)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
-      "$1=[redacted]",
-    )
-    .replace(/\b(?:sk[-_]|pit-|gh[pousr]_|AIza)[A-Za-z0-9_-]+/g, "[redacted]")
-    .replace(/[A-Za-z0-9_+/=-]{32,}/g, "[redacted]")
-    .replace(/[\r\n\t]+/g, " ")
-    .slice(0, 500);
+  try {
+    return redactStartupMessage(readStartupMessage(error));
+  } catch {
+    return "Unknown error";
+  }
+}
+
+function readStartupMessage(error: unknown): string {
+  if (error instanceof Error || error instanceof DOMException) {
+    return String(error.message);
+  }
+  return typeof error === "string" ? error : "Unknown error";
+}
+
+function redactStartupMessage(raw: string): string {
+  // Bound regex work; 4 KB keeps far more than the 500 chars stored.
+  return (
+    raw
+      .slice(0, 4096)
+      .replace(/https?:\/\/[^\s<>"']+/gi, "[redacted URL]")
+      .replace(
+        // Lookbehind instead of \b so client_secret= and access_token= match.
+        /(?<![A-Za-z0-9])(password|secret|token|api[-_ ]?key|authorization)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)/gi,
+        "$1=[redacted]",
+      )
+      // Case-sensitive: scheme names are capitalized; plain "basic" is prose.
+      .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/g, "[redacted authorization]")
+      .replace(/\b(?:sk[-_]|pit-|gh[pousr]_|AIza)[A-Za-z0-9_-]+/g, "[redacted]")
+      .replace(/[A-Za-z0-9_+/=-]{32,}/g, "[redacted]")
+      .replace(/[\r\n\t]+/g, " ")
+      .slice(0, 500)
+  );
 }
 
 export async function beginAiVisibilityRun(input: {

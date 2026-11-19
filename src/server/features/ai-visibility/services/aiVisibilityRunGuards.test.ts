@@ -118,3 +118,156 @@ describe("beginAiVisibilityRun", () => {
     }
   });
 });
+
+// --- Tester-added cases (uncommitted) ---
+function assertStructurallyPlain(value: unknown, path = "params"): void {
+  if (value === null || typeof value !== "object") {
+    expect(typeof value, path).not.toBe("function");
+    return;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (Array.isArray(value)) {
+    expect(proto, path).toBe(Array.prototype);
+  } else {
+    expect(proto, path).toBe(Object.prototype);
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    expect(desc?.get, `${path}.${String(key)} getter`).toBeUndefined();
+    expect(typeof key, `${path} symbol key`).toBe("string");
+    if (Array.isArray(value) && key === "length") continue;
+    assertStructurallyPlain(desc?.value, `${path}.${String(key)}`);
+  }
+}
+
+describe("beginAiVisibilityRun (tester extras)", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.tryCreateRun.mockResolvedValue(true);
+    mocks.getRunById.mockResolvedValue({ status: "pending" });
+    mocks.get.mockRejectedValue(new Error("instance.not_found"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("sends a deeply plain params tree even when the context nests null-proto objects and getters", async () => {
+    const nested = Object.create(null) as Record<string, unknown>;
+    nested.role = "owner";
+    const context = Object.create(null) as Record<string, unknown>;
+    Object.assign(context, input.billingCustomer, {
+      access: nested,
+      project: nested,
+    });
+    Object.defineProperty(context, "lazy", {
+      enumerable: true,
+      get: () => ({ boom: true }),
+    });
+    let captured: unknown;
+    mocks.create.mockImplementation(async ({ params }) => {
+      captured = params;
+    });
+    const result = await beginAiVisibilityRun({
+      ...input,
+      billingCustomer: context as unknown as BillingCustomerContext,
+    });
+    expect(result.ok).toBe(true);
+    assertStructurallyPlain(captured);
+    expect(
+      (captured as { billingCustomer: unknown }).billingCustomer,
+    ).toStrictEqual(input.billingCustomer);
+  });
+
+  it("omits projectId when the billing context has none", async () => {
+    let captured: { billingCustomer: Record<string, unknown> } | undefined;
+    mocks.create.mockImplementation(async ({ params }) => {
+      captured = params as unknown as typeof captured;
+    });
+    const { projectId: _omit, ...noProject } = input.billingCustomer;
+    await beginAiVisibilityRun({ ...input, billingCustomer: noProject });
+    expect(captured?.billingCustomer).not.toHaveProperty("projectId");
+  });
+
+  it("keeps the DataCloneError DOMException message", async () => {
+    mocks.create.mockRejectedValue(
+      new DOMException(
+        'Could not serialize object of type "Object". This type does not support serialization.',
+        "DataCloneError",
+      ),
+    );
+    await expect(beginAiVisibilityRun(input)).rejects.toBeInstanceOf(
+      DOMException,
+    );
+    expect(mocks.updateRun.mock.calls[0]?.[1]?.errorMessage).toBe(
+      'Failed to start AI visibility workflow: Could not serialize object of type "Object". This type does not support serialization.',
+    );
+  });
+
+  it("still releases the slot and rethrows the original when error.message is not a string", async () => {
+    const weird = new Error("x");
+    Object.defineProperty(weird, "message", { value: 42 });
+    mocks.create.mockRejectedValue(weird);
+    await expect(beginAiVisibilityRun(input)).rejects.toBe(weird);
+    expect(mocks.updateRun).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ status: "failed" }),
+    );
+  });
+
+  it("still releases the slot and rethrows the original when error.message getter throws", async () => {
+    const weird = new Error("x");
+    Object.defineProperty(weird, "message", {
+      get() {
+        throw new Error("getter boom");
+      },
+    });
+    mocks.create.mockRejectedValue(weird);
+    await expect(beginAiVisibilityRun(input)).rejects.toBe(weird);
+    expect(mocks.updateRun).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ status: "failed" }),
+    );
+  });
+
+  it("sanitizes adversarial ~1MB messages quickly and bounds the stored length", async () => {
+    const payloads = [
+      'token="'.repeat(150_000),
+      `token${" ".repeat(1_000_000)}`,
+      "token=".repeat(170_000),
+      "a".repeat(1_000_000),
+      "Bearer ".repeat(150_000),
+      "https://".repeat(130_000),
+      "api_key ".repeat(120_000) + ":",
+    ];
+    for (const payload of payloads) {
+      vi.mocked(mocks.updateRun).mockClear();
+      mocks.create.mockRejectedValue(new Error(payload));
+      const started = performance.now();
+      await expect(beginAiVisibilityRun(input)).rejects.toThrow();
+      const elapsed = performance.now() - started;
+      expect(elapsed, payload.slice(0, 12)).toBeLessThan(500);
+      const stored = mocks.updateRun.mock.calls[0]?.[1]?.errorMessage ?? "";
+      expect(stored.length).toBeLessThanOrEqual(
+        "Failed to start AI visibility workflow: ".length + 500,
+      );
+    }
+  });
+
+  it("redacts underscore-prefixed secret keys (client_secret, access_token)", async () => {
+    mocks.create.mockRejectedValue(
+      new Error("bad config client_secret=abc123 access_token=xyz789"),
+    );
+    await expect(beginAiVisibilityRun(input)).rejects.toThrow();
+    const stored = mocks.updateRun.mock.calls[0]?.[1]?.errorMessage ?? "";
+    expect(stored).not.toContain("abc123");
+    expect(stored).not.toContain("xyz789");
+  });
+
+  it("characterization: what non-secret text gets mangled", async () => {
+    const msg =
+      "Workflow instance 176b834b-d316-48c9-81c9-318f834bb4dc already exists; basic validation failed; Authorization: Bearer abc";
+    mocks.create.mockRejectedValue(new Error(msg));
+    await expect(beginAiVisibilityRun(input)).rejects.toThrow();
+    const stored = mocks.updateRun.mock.calls[0]?.[1]?.errorMessage ?? "";
+    console.info("[tester] mangled ->", stored);
+    expect(stored).not.toContain("abc");
+  });
+});
